@@ -77,8 +77,8 @@ uvicorn app.main:app --reload --port 8000
 ```env
 LLM_PROVIDER=openrouter
 OPENROUTER_API_KEY=sk-or-v1-your-key-here
-SMALL_MODEL=google/gemini-2.0-flash-lite-001
-STRONG_MODEL=google/gemini-2.5-flash
+SMALL_MODEL=google/gemini-2.5-flash-lite
+STRONG_MODEL=google/gemini-3.8-flash
 ADMIN_API_TOKEN=dev-local-token
 ```
 

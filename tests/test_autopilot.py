@@ -25,6 +25,18 @@ from evaluation.evaluate import run_evaluation
 AUTH_HEADERS = {"Authorization": f"Bearer {settings.admin_api_token}"}
 
 
+@pytest.fixture(autouse=True)
+def _force_mock_llm_for_unit_tests():
+    from app.agents.nodes import llm_client
+
+    orig = llm_client.provider
+    llm_client.provider = "mock"
+    try:
+        yield
+    finally:
+        llm_client.provider = orig
+
+
 @pytest.fixture()
 def client():
     test_engine = create_engine(

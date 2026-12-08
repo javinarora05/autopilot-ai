@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from app.config import settings
 from app.llm.model_router import ModelSelection, estimate_cost_usd
 from app.schemas.lead import IntentClassificationResult, LeadInfo
 
+logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -60,9 +62,8 @@ class LLMClient:
                     schema=IntentClassificationResult,
                     selection=selection,
                 )
-            except Exception:
-                # Safe fallback to deterministic classifier if external API fails after retries
-                pass
+            except Exception as exc:
+                logger.warning("LLM classify_intent failed (%s); using local fallback.", type(exc).__name__)
 
         start = time.perf_counter()
         result = self._heuristic_classify(message, history=history)
@@ -98,8 +99,8 @@ class LLMClient:
                     schema=LeadInfo,
                     selection=selection,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("LLM extract_lead failed (%s); using local fallback.", type(exc).__name__)
 
         start = time.perf_counter()
         result = self._heuristic_extract(message)
@@ -147,8 +148,8 @@ class LLMClient:
                     user_prompt=user_prompt,
                     selection=selection,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("LLM extract_lead failed (%s); using local fallback.", type(exc).__name__)
 
         start = time.perf_counter()
         reply = self._deterministic_draft(
@@ -177,8 +178,8 @@ class LLMClient:
         if "/" in model_name:
             return model_name
         mapping = {
-            "gemini-2.0-flash-lite": "google/gemini-2.0-flash-lite-001",
-            "gemini-2.5-flash": "google/gemini-2.5-flash",
+            "gemini-2.0-flash-lite": "google/gemini-2.5-flash-lite",
+            "gemini-2.5-flash": "google/gemini-3.8-flash",
         }
         return mapping.get(model_name, f"openai/{model_name}")
 
@@ -239,6 +240,7 @@ class LLMClient:
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.1,
+                max_tokens=1024,
             )
             raw_text = self._strip_json_fences(resp.choices[0].message.content or "{}")
             parsed = schema.model_validate_json(raw_text)
@@ -313,6 +315,7 @@ class LLMClient:
                     {"role": "user", "content": user_prompt},
                 ],
                 temperature=0.3,
+                max_tokens=1024,
             )
             text = (resp.choices[0].message.content or "").strip()
             in_tok = resp.usage.prompt_tokens if resp.usage else _approx_tokens(system_prompt + user_prompt)
@@ -328,6 +331,7 @@ class LLMClient:
                     {"role": "user", "content": user_prompt},
                 ],
                 temperature=0.3,
+                max_tokens=1024,
             )
             text = (resp.choices[0].message.content or "").strip()
             in_tok = resp.usage.prompt_tokens if resp.usage else _approx_tokens(system_prompt + user_prompt)
