@@ -18,6 +18,8 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://autopilot:autopilot@postgres:5432/autopilot
       LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev-local-token}

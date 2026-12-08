@@ -49,8 +49,8 @@ flowchart TD
 1. **Multi-Turn Conversation Memory & Bounded History**:
    - Passes the last 6 prior turns (`history[-6:]`) into classification, extraction, and drafting so follow-up references (e.g. `"Book it for Saturday"` after a test-drive prompt) resolve cleanly.
    - Merges newly extracted lead fields into persisted lead state without overwriting known fields with `null`.
-2. **Model Paths (Live LLM vs Local Fallback) & Estimated Costs**:
-   - **With `GEMINI_API_KEY` or `OPENAI_API_KEY`**: Calls Gemini (`google-genai`) or OpenAI (`openai`) with structured outputs and `tenacity` retries.
+2. **Model Paths (OpenRouter / Gemini / OpenAI vs Local Fallback) & Estimated Costs**:
+   - **With `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY`**: Calls OpenRouter (`https://openrouter.ai/api/v1` via OpenAI-compatible SDK), Gemini (`google-genai`), or OpenAI (`openai`) with structured JSON outputs and `tenacity` retries.
    - **Without API keys (`LLM_PROVIDER=auto` / `mock`)**: Uses a deterministic Hinglish-aware local fallback (`model_used` includes `(local-fallback)`).
    - **Cost Metrics**: Token-based costs (`estimated_cost_usd`) are **estimates** calculated from configured per-1M-token rates and approximate token counts in fallback mode.
 3. **API Authentication & WhatsApp Webhook**:
@@ -73,7 +73,14 @@ python -m venv .venv
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
-*Configure `.env` (from `.env.example`) to set `ADMIN_API_TOKEN`, `GEMINI_API_KEY` / `OPENAI_API_KEY`, or `WHATSAPP_APP_SECRET`.*
+*Create a `.env` file in `autopilot-ai/` (copied from `.env.example`) and set your OpenRouter API key:*
+```env
+LLM_PROVIDER=openrouter
+OPENROUTER_API_KEY=sk-or-v1-your-key-here
+SMALL_MODEL=google/gemini-2.0-flash-lite-001
+STRONG_MODEL=google/gemini-2.5-flash
+ADMIN_API_TOKEN=dev-local-token
+```
 
 ### 2. Frontend (React + Vite)
 ```bash

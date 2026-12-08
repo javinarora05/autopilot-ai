@@ -7,9 +7,11 @@ class Settings(BaseSettings):
     app_env: str = "development"
     database_url: str = "sqlite:///./autopilot.db"
 
-    llm_provider: str = "auto"  # "gemini", "openai", "mock", or "auto"
+    llm_provider: str = "auto"  # "gemini", "openai", "openrouter", "mock", or "auto"
     gemini_api_key: str = ""
     openai_api_key: str = ""
+    openrouter_api_key: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
     small_model: str = "gemini-2.0-flash-lite"
     strong_model: str = "gemini-2.5-flash"
@@ -32,6 +34,8 @@ class Settings(BaseSettings):
     def resolved_provider(self) -> str:
         if self.llm_provider != "auto":
             return self.llm_provider
+        if self.openrouter_api_key:
+            return "openrouter"
         if self.gemini_api_key:
             return "gemini"
         if self.openai_api_key:

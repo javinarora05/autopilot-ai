@@ -52,7 +52,7 @@ class LLMClient:
         hist_text = _format_bounded_history(history)
         user_prompt = f"Recent conversation history:\n{hist_text}\n\nCurrent customer message: {message}"
 
-        if self.provider in ("gemini", "openai"):
+        if self.provider in ("gemini", "openai", "openrouter"):
             try:
                 return self._call_structured(
                     system_prompt=INTENT_CLASSIFICATION_PROMPT,
@@ -90,7 +90,7 @@ class LLMClient:
         hist_text = _format_bounded_history(history)
         user_prompt = f"Recent conversation history:\n{hist_text}\n\nCurrent customer message: {message}"
 
-        if self.provider in ("gemini", "openai"):
+        if self.provider in ("gemini", "openai", "openrouter"):
             try:
                 return self._call_structured(
                     system_prompt=ENTITY_EXTRACTION_PROMPT,
@@ -140,7 +140,7 @@ class LLMClient:
         }
         user_prompt = json.dumps(context_payload, ensure_ascii=False)
 
-        if self.provider in ("gemini", "openai"):
+        if self.provider in ("gemini", "openai", "openrouter"):
             try:
                 return self._call_text(
                     system_prompt=RESPONSE_DRAFTING_PROMPT,
@@ -173,6 +173,23 @@ class LLMClient:
         )
         return reply, metrics
 
+    def _resolve_openrouter_model(self, model_name: str) -> str:
+        if "/" in model_name:
+            return model_name
+        mapping = {
+            "gemini-2.0-flash-lite": "google/gemini-2.0-flash-lite-001",
+            "gemini-2.5-flash": "google/gemini-2.5-flash",
+        }
+        return mapping.get(model_name, f"openai/{model_name}")
+
+    @staticmethod
+    def _strip_json_fences(raw: str) -> str:
+        text = raw.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*", "", text)
+            text = re.sub(r"\s*```$", "", text)
+        return text.strip()
+
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, min=0.5, max=4))
     def _call_structured(
         self,
@@ -201,6 +218,32 @@ class LLMClient:
             usage = getattr(resp, "usage_metadata", None)
             in_tok = getattr(usage, "prompt_token_count", _approx_tokens(system_prompt + user_prompt)) or 0
             out_tok = getattr(usage, "candidates_token_count", _approx_tokens(resp.text or "")) or 0
+        elif self.provider == "openrouter":
+            from openai import OpenAI
+
+            model_id = self._resolve_openrouter_model(selection.model_name)
+            schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
+            client = OpenAI(
+                api_key=settings.openrouter_api_key,
+                base_url=settings.openrouter_base_url,
+                timeout=settings.llm_timeout_seconds,
+            )
+            resp = client.chat.completions.create(
+                model=model_id,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": f"{system_prompt}\n\nRespond ONLY with valid JSON matching this schema:\n{schema_json}",
+                    },
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+            )
+            raw_text = self._strip_json_fences(resp.choices[0].message.content or "{}")
+            parsed = schema.model_validate_json(raw_text)
+            in_tok = resp.usage.prompt_tokens if resp.usage else _approx_tokens(system_prompt + user_prompt)
+            out_tok = resp.usage.completion_tokens if resp.usage else _approx_tokens(raw_text)
         else:
             from openai import OpenAI
 
@@ -254,6 +297,26 @@ class LLMClient:
             usage = getattr(resp, "usage_metadata", None)
             in_tok = getattr(usage, "prompt_token_count", _approx_tokens(system_prompt + user_prompt)) or 0
             out_tok = getattr(usage, "candidates_token_count", _approx_tokens(text)) or 0
+        elif self.provider == "openrouter":
+            from openai import OpenAI
+
+            model_id = self._resolve_openrouter_model(selection.model_name)
+            client = OpenAI(
+                api_key=settings.openrouter_api_key,
+                base_url=settings.openrouter_base_url,
+                timeout=settings.llm_timeout_seconds,
+            )
+            resp = client.chat.completions.create(
+                model=model_id,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.3,
+            )
+            text = (resp.choices[0].message.content or "").strip()
+            in_tok = resp.usage.prompt_tokens if resp.usage else _approx_tokens(system_prompt + user_prompt)
+            out_tok = resp.usage.completion_tokens if resp.usage else _approx_tokens(text)
         else:
             from openai import OpenAI
 

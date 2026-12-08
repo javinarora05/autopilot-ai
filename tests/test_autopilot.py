@@ -2,7 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -420,3 +421,48 @@ def test_evaluation_benchmarks():
     assert len(report["model_comparison"]) == 3
     for strat in report["model_comparison"]:
         assert "accuracy" in strat and "f1" in strat and "total_estimated_cost_usd" in strat
+
+
+def test_openrouter_provider_resolution_and_structured_call():
+    from app.llm.client import LLMClient
+    from app.llm.model_router import ModelSelection
+
+    orig_provider = settings.llm_provider
+    orig_or_key = settings.openrouter_api_key
+    try:
+        settings.llm_provider = "auto"
+        settings.openrouter_api_key = "sk-or-test-key"
+        assert settings.resolved_provider == "openrouter"
+
+        client = LLMClient()
+        assert client.provider == "openrouter"
+
+        fake_resp = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content='```json\n{"intent": "purchase_inquiry", "confidence": 0.95, "is_angry_or_escalation_requested": false, "reasoning": "SUV request"}\n```'
+                    )
+                )
+            ],
+            usage=SimpleNamespace(prompt_tokens=120, completion_tokens=30),
+        )
+        mock_openai_instance = MagicMock()
+        mock_openai_instance.chat.completions.create.return_value = fake_resp
+
+        with patch("openai.OpenAI", return_value=mock_openai_instance) as mock_cls:
+            sel = ModelSelection("small_model", "gemini-2.0-flash-lite", "routine_task:classification")
+            res, metrics = client.classify_intent("10 lakh tak SUV chahiye", sel)
+
+        mock_cls.assert_called_once_with(
+            api_key="sk-or-test-key",
+            base_url=settings.openrouter_base_url,
+            timeout=settings.llm_timeout_seconds,
+        )
+        assert res.intent == "purchase_inquiry"
+        assert res.confidence == 0.95
+        assert metrics.tokens_input == 120
+        assert metrics.tokens_output == 30
+    finally:
+        settings.llm_provider = orig_provider
+        settings.openrouter_api_key = orig_or_key
