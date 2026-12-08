@@ -23,6 +23,27 @@ flowchart TD
     GuardOut -->|Valid| DB["PostgreSQL / SQLite Persistence"]
 ```
 
+## Project Runflow (End-to-End Request Lifecycle)
+
+1. **Incoming Request (`POST /api/chat` in `app/main.py` -> `process_chat_message` in `app/services/conversation.py`)**:
+   - Acquires a per-`(conversation_id, idempotency_key)` lock and checks for an existing message with the same key. If found, it immediately returns the paired original assistant response (`duplicate_request: true`).
+   - Ensures `Conversation` and `Lead` rows exist, loads the last 6 prior turns (`history[-6:]`), and persists the incoming customer message (catching `IntegrityError` on concurrent races).
+   - If `Conversation.status == "human_handover"`, the AI stays paused and returns a human-handover notice without invoking the LLM graph.
+2. **LangGraph Execution (`build_agent_graph` in `app/agents/graph.py`)**:
+   - `guard_input`: Checks for prompt-injection patterns and discount requests exceeding `MAX_DISCOUNT_PERCENT` (`app/guardrails/validator.py`).
+   - `classify` & `extract`: Uses `select_model` (`app/llm/model_router.py`) to route routine classification and structured Pydantic `LeadInfo` extraction to `small_model`, passing bounded `history`.
+   - `qualify`: Merges newly extracted fields into `lead_data` without overwriting known values with `null` (`_merge_lead_data`). Routes `service_inquiry`, angry users, or low confidence (`< 0.65`) to `human_handover`.
+   - `tools`: Runs deterministic tools (`search_inventory`, `calculate_emi`, `check_test_drive_slots`, `search_dealership_policies`). Any DB tool failure triggers `db.rollback()` so the session stays healthy.
+   - `draft` & `validate`: Drafts a grounded reply (routing complex/low-confidence turns to `strong_model`), then verifies that mentioned `₹` prices (`>= 100,000`) and discount claims match tool outputs.
+3. **Persistence & Response**:
+   - Updates `Lead`, `Conversation`, `ToolExecution`, `AuditLog`, and `Message` (including `execution_trace` and estimated token/cost metrics) and returns `ChatResponse`.
+
+## How Key Mechanisms Work
+
+- **How non-destructive memory works**: `_merge_lead_data` in `app/agents/nodes.py` iterates over newly extracted `LeadInfo` fields and only overwrites a field in `lead_data` when the new value is not `None`, then recomputes `missing_fields` (`budget`, `vehicle_type`, `condition`).
+- **How DealerGPT stays read-only**: `ask_dealer_gpt` in `app/services/dealer_gpt.py` never runs model-generated SQL. It matches questions to 6 predefined, parameterized SQLAlchemy ORM queries and returns `supported: false` for anything else.
+- **How human handover works**: Escalation sets `Conversation.status = "human_handover"` and `Lead.requires_human = True`. Automated AI replies stay paused until an advisor calls `POST /api/handover/{id}/resume` (or replies manually via `POST /api/handover/{id}/reply`).
+
 ## Key Capabilities & Design Choices
 
 1. **Multi-Turn Conversation Memory & Bounded History**:
